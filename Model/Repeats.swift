@@ -168,6 +168,13 @@ extension TaskItem {
         return dueDay > Repeat.day(now, calendar: calendar)
     }
 
+    /// What was done stays, as an ordinary done task. The series goes with the
+    /// rule: nothing looks for its next copy, and the change is one iCloud is told of.
+    func endsRepeating() {
+        if repeats != nil { repeats = nil }
+        if series != nil { series = nil }
+    }
+
     /// On the page: not struck, and not waiting for its day.
     var isOnPage: Bool { isLive && !isWaiting() }
 }
@@ -199,10 +206,38 @@ extension ModelContext {
         for copy in copies(of: series) where copy !== task {
             if copy.isLive {
                 delete(copy)
-            } else if copy.repeats != nil {
-                copy.repeats = nil
+            } else {
+                copy.endsRepeating()
             }
         }
+    }
+
+    /// Deletes a done copy of a repeat from the archive. If it is the last one
+    /// done and the next is still waiting, unseen, for its day, the repeat ends
+    /// with it: the done line was the only one there was to hold, and deleting
+    /// it must not leave a task that comes back tomorrow (Wayne, Dec 7, 2026).
+    /// With the next copy already on the page, only the done line goes.
+    func deleteDone(_ task: TaskItem) {
+        defer { delete(task) }
+        guard !task.isLive, task.repeats != nil, let series = task.series else { return }
+        let others = copies(of: series).filter { $0 !== task }
+        let live = others.filter(\.isLive)
+        let struck = task.struckDate ?? .distantPast
+        guard !live.isEmpty, live.allSatisfy({ $0.isWaiting() }),
+              !others.contains(where: { !$0.isLive && ($0.struckDate ?? .distantPast) > struck })
+        else { return }
+        for copy in others {
+            if copy.isLive { delete(copy) } else { copy.endsRepeating() }
+        }
+    }
+
+    /// Another device deleted the copy that was still to be done: the repeat
+    /// ended there. What was done here no longer says it repeats, so that
+    /// `tidyRepeats` does not take the gap for a strike made by an older build
+    /// and make the task again, should word of the deletion get here before
+    /// the rest. If a copy to do is left, it carries the repeat by itself.
+    func repeatEndedElsewhere(_ series: String, besides gone: TaskItem) {
+        for copy in copies(of: series) where copy !== gone && !copy.isLive { copy.endsRepeating() }
     }
 
     /// The copy that comes back after this struck one. Nothing is made while

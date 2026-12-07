@@ -667,6 +667,7 @@ final class CloudSync {
         if type == RecordCoder.taskType, let task = task(uuid),
            task.list?.zoneID == id.zoneID {
             zoneOfTask[uuid] = nil
+            if task.isLive, let series = task.series { context.repeatEndedElsewhere(series, besides: task) }
             context.delete(task)
         }
     }

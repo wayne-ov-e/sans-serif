@@ -99,10 +99,15 @@ enum RecordCoder {
         // Written only when it differs: a task nobody has edited never
         // mentions the field, which iCloud learned later than the others.
         if record["editedBy"] as? String != fields.editedBy { record["editedBy"] = fields.editedBy }
-        // The same for a repeat: a task that does not repeat never mentions these.
-        if record["repeats"] as? String != fields.repeats { record["repeats"] = fields.repeats }
-        if record["due"] as? String != fields.due { record["due"] = fields.due }
-        if record["series"] as? String != fields.series { record["series"] = fields.series }
+        // A repeat is always written, empty or not. The record is rebuilt
+        // without its fields before each send, so "not written" left iCloud
+        // holding the old word: a repeat ended or deleted here was still a
+        // repeat everywhere else, and the other devices made the task again
+        // the next day (Wayne, Dec 7, 2026). The schema has had all three
+        // since repeats first shipped.
+        record["repeats"] = fields.repeats
+        record["due"] = fields.due
+        record["series"] = fields.series
     }
 
     static func taskFields(of record: CKRecord) -> TaskFields {

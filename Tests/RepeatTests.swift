@@ -191,6 +191,74 @@ struct RepeatTests {
         #expect((list.tasks ?? []).map(\.text) == ["Take vitamins"])
     }
 
+    @Test func deletingTheDoneOneWhileTheNextWaitsEndsTheRepeat() throws {
+        let list = try #require(try context.addList(named: "life"))
+        let task = try #require(context.addTask("Take vitamins", to: list))
+        context.setRepeat(Repeat(.day), on: task)
+        let series = try #require(task.series)
+        context.strike(task)
+        // The next copy waits for tomorrow: only the done line can be held.
+        #expect(context.copies(of: series).contains { $0.isWaiting() })
+        context.deleteDone(task)
+        try context.save()
+        #expect(context.copies(of: series).isEmpty)
+        #expect(context.tidyRepeats() == 0)
+        #expect((list.tasks ?? []).isEmpty)
+    }
+
+    @Test func deletingAnOlderDoneOneLeavesTheRepeat() throws {
+        let list = try #require(try context.addList(named: "life"))
+        let task = try #require(context.addTask("Take vitamins", to: list))
+        context.setRepeat(Repeat(.day), on: task)
+        let series = try #require(task.series)
+        context.strike(task, at: try #require(calendar.date(byAdding: .day, value: -2, to: .now)))
+        let second = try #require(context.copies(of: series).first { $0.isLive })
+        // The next copy is on the page: deleting what was done is only tidying.
+        context.deleteDone(task)
+        try context.save()
+        #expect(context.copies(of: series).map(\.id) == [second.id])
+        #expect(second.repeats == "daily")
+        // Struck in its turn, with the next waiting, the older done line still only tidies.
+        let first = try #require(context.addTask("Take vitamins", to: list))
+        first.repeats = "daily"
+        first.series = series
+        first.struckDate = try #require(calendar.date(byAdding: .day, value: -3, to: .now))
+        context.strike(second)
+        context.deleteDone(first)
+        try context.save()
+        #expect(context.copies(of: series).contains { $0.isWaiting() })
+        #expect(second.repeats == "daily")
+    }
+
+    @Test func aRepeatDeletedOnAnotherDeviceIsNotMadeAgain() throws {
+        let list = try #require(try context.addList(named: "life"))
+        let task = try #require(context.addTask("Take vitamins", to: list))
+        context.setRepeat(Repeat(.day), on: task)
+        let series = try #require(task.series)
+        context.strike(task, at: try #require(calendar.date(byAdding: .day, value: -2, to: .now)))
+        let second = try #require(context.copies(of: series).first { $0.isLive })
+        // Word of the deletion arrives alone, before the done line's change.
+        context.repeatEndedElsewhere(series, besides: second)
+        context.delete(second)
+        try context.save()
+        #expect(context.tidyRepeats() == 0)
+        #expect(list.liveCount == 0)
+        #expect(task.repeats == nil)
+    }
+
+    @Test func anEndedRepeatIsToldToICloud() throws {
+        // As it is sent: what iCloud last said, without the fields.
+        let id = CKRecord.ID(recordName: UUID().uuidString)
+        let record = RecordCoder.record(type: RecordCoder.taskType, id: id, systemFields: nil)
+        var fields = RecordCoder.TaskFields(text: "Take vitamins", order: 1, created: .now)
+        fields.repeats = nil
+        fields.series = nil
+        fields.due = nil
+        RecordCoder.write(fields, to: record)
+        // Emptied, not passed over: iCloud keeps whatever is not mentioned.
+        #expect(Set(record.changedKeys()).isSuperset(of: ["repeats", "series", "due"]))
+    }
+
     @Test func theWordsAndTheListOfTheNextCopyAreTheStruckOnes() throws {
         let life = try #require(try context.addList(named: "life"))
         let work = try #require(try context.addList(named: "work"))
@@ -262,11 +330,9 @@ struct RepeatTests {
         let zone = CKRecordZone.ID(zoneName: "list", ownerName: CKCurrentUserDefaultName)
         let record = CKRecord(recordType: RecordCoder.taskType, recordID: CKRecord.ID(recordName: "task", zoneID: zone))
         var fields = RecordCoder.TaskFields(text: "Pay rent", order: 1, created: .now)
-        // A task that does not repeat never mentions the fields.
+        // A task that does not repeat says so: the fields go empty, see `anEndedRepeatIsToldToICloud`.
         RecordCoder.write(fields, to: record)
-        #expect(record.changedKeys().contains("repeats") == false)
-        #expect(record.changedKeys().contains("due") == false)
-        #expect(record.changedKeys().contains("series") == false)
+        #expect(RecordCoder.taskFields(of: record).repeats == nil)
         fields.repeats = "monthly:1"
         fields.due = "2026-12-01"
         fields.series = "S"

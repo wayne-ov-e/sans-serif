@@ -983,7 +983,7 @@ struct PageView: View {
             MenuOption(title: "Delete", isDestructive: true) {
                 menu = nil
                 removals += 1
-                withAnimation(reduceMotion ? nil : .shuffle) { context.delete(task) }
+                withAnimation(reduceMotion ? nil : .shuffle) { context.deleteDone(task) }
             },
         ]
         // Everything under the same heading, at once. This asks first.
